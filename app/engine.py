@@ -1,11 +1,16 @@
 """CPU-only Kokoro engine. Heavy dependencies are loaded once at startup."""
 import io
+import logging
 import os
 import re
 import threading
 import wave
 from pathlib import Path
 from time import perf_counter
+
+from .metrics import memory_metrics
+
+log = logging.getLogger('uvicorn.error')
 
 import numpy as np
 
@@ -82,8 +87,12 @@ class KokoroEngine:
         model = directory / 'kokoro-v1.0.int8.onnx'
         voices = directory / 'voices-v1.0.bin'
         self.chunk_limit = int(os.getenv('MAX_PHONEMES', '100'))
-        if not 40 <= self.chunk_limit <= 200:
-            raise ValueError('MAX_PHONEMES must be 40–200')
+        if not 16 <= self.chunk_limit <= 200:
+            raise ValueError('MAX_PHONEMES must be 16–200')
+        limit_mib = memory_metrics()['cgroup_limit_mib']
+        if limit_mib is not None and limit_mib <= 512:
+            self.chunk_limit = min(self.chunk_limit, 24)
+        log.info('Kokoro effective chunk limit=%d phonemes; cgroup limit=%s MiB', self.chunk_limit, limit_mib)
         threads = int(os.getenv('ORT_THREADS', '1'))
         if not 1 <= threads <= 4:
             raise ValueError('ORT_THREADS must be 1–4')
@@ -118,6 +127,7 @@ class KokoroEngine:
         if current is None:
             raise ValueError('Input contains no speakable phonemes')
         for following in pieces:
+            log.info('Synthesizing chunk with %d phonemes', len(current))
             audio, sr = self.kokoro.create(current, voice=style, speed=speed,
                                           lang=lang, is_phonemes=True, trim=True,
                                           sentence_pause=0, clause_pause=0)
@@ -127,6 +137,7 @@ class KokoroEngine:
             pause = 0.22 if current[-1] in '.!?' else 0.09 if current[-1] in ',;:' else 0.035
             yield np.zeros(int(SAMPLE_RATE * pause / speed), dtype=np.float32)
             current = following
+        log.info('Synthesizing final chunk with %d phonemes', len(current))
         audio, sr = self.kokoro.create(current, voice=style, speed=speed,
                                       lang=lang, is_phonemes=True, trim=True,
                                       sentence_pause=0, clause_pause=0)
