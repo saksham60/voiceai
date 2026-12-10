@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: kokoro-speech
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: TTS_API_KEY
+        generateValue: true
+      - key: ORT_THREADS
+        value: "1"
+      - key: MAX_PHONEMES
+        value: "100"
+      - key: ORT_DISABLE_PREPACK
+        value: "1"
